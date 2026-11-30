@@ -4,14 +4,23 @@ Copyright © 2023 Massimo Triassi <contact@triassi.ca>
 package cmd
 
 import (
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
+	"path/filepath"
+	"strconv"
 
+	"github.com/m-triassi/wowforge-cli/pkg/curseforge"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
 )
 
 var cfgFile string
+
+// configErr holds a config read failure other than "file not found", so
+// commands refuse to run (and overwrite the file) instead of panicking.
+var configErr error
 
 const version = "v1.5.0"
 
@@ -24,13 +33,18 @@ var rootCmd = &cobra.Command{
 of your chosen addons. It maintains a list of tracked addons for you, and allows you to update them
 all together.
 `,
+	SilenceUsage:  true,
+	SilenceErrors: true,
+	PersistentPreRunE: func(cmd *cobra.Command, args []string) error {
+		return configErr
+	},
 }
 
 // Execute adds all child commands to the root command and sets flags appropriately.
 // This is called by main.main(). It only needs to happen once to the rootCmd.
 func Execute() {
-	err := rootCmd.Execute()
-	if err != nil {
+	if err := rootCmd.Execute(); err != nil {
+		fmt.Fprintln(rootCmd.ErrOrStderr(), "error:", err)
 		os.Exit(1)
 	}
 }
@@ -41,6 +55,7 @@ func init() {
 }
 
 func initConfig() {
+	configErr = nil
 	if cfgFile != "" {
 		// Use config file from the flag.
 		viper.SetConfigFile(cfgFile)
@@ -55,11 +70,51 @@ func initConfig() {
 		viper.SetConfigType("json")
 		viper.AddConfigPath(home)
 
+		// On first run no file exists yet, so name it explicitly; otherwise
+		// viper.ConfigFileUsed() is empty and nothing can be written.
+		defer func() {
+			if viper.ConfigFileUsed() == "" {
+				viper.SetConfigFile(filepath.Join(home, ".wowforge-cli.json"))
+			}
+		}()
 	}
 
 	viper.AutomaticEnv()
 
 	if err := viper.ReadInConfig(); err != nil {
-		fmt.Println("Error Reading config file:", err)
+		var notFound viper.ConfigFileNotFoundError
+		if errors.As(err, &notFound) || errors.Is(err, fs.ErrNotExist) {
+			return
+		}
+		configErr = fmt.Errorf("could not read config file: %w", err)
 	}
+}
+
+// parseID parses an addon ID argument, which must be a positive integer.
+func parseID(arg string) (int, error) {
+	id, err := strconv.Atoi(arg)
+	if err != nil || id <= 0 {
+		return 0, fmt.Errorf("addon ID must be a positive integer, got %q", arg)
+	}
+	return id, nil
+}
+
+// installDir returns the configured AddOns folder.
+func installDir() (string, error) {
+	dir := viper.GetString("install")
+	if dir == "" {
+		return "", errors.New(`install path is not set; run: wowforge-cli set --install "<path to Interface/AddOns>"`)
+	}
+	return dir, nil
+}
+
+// newClient returns a CurseForge client that downloads into
+// <download-dir>/wowforge-cli, or <os.TempDir()>/wowforge-cli when
+// download-dir is not set.
+func newClient() *curseforge.Client {
+	client := curseforge.NewClient()
+	if dir := viper.GetString("download-dir"); dir != "" {
+		client.DownloadPath = filepath.Join(dir, "wowforge-cli")
+	}
+	return client
 }

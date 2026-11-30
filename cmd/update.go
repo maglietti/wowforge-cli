@@ -4,12 +4,11 @@ Copyright © 2023 Massimo Triassi <contact@triassi.ca>
 package cmd
 
 import (
+	"errors"
 	"fmt"
-	"github.com/m-triassi/wowforge-cli/internal/search"
-	"github.com/m-triassi/wowforge-cli/pkg/curseforge"
+
+	"github.com/m-triassi/wowforge-cli/internal/state"
 	"github.com/spf13/cobra"
-	"github.com/spf13/viper"
-	"strconv"
 )
 
 // updateCmd represents the update command
@@ -19,39 +18,41 @@ var updateCmd = &cobra.Command{
 	Long: `Fetches the latest version of all addons currently being tracked by wowforge-cli.
 Simply run the command and all files will be downloaded and unpacked.
 `,
-	Run: func(cmd *cobra.Command, args []string) {
-		addons := search.LoadAddons()
+	Args: cobra.NoArgs,
+	RunE: func(cmd *cobra.Command, args []string) error {
+		dest, err := installDir()
+		if err != nil {
+			return err
+		}
+		addons, err := state.Load()
+		if err != nil {
+			return err
+		}
 
-		for key := range addons {
-			id, _ := strconv.Atoi(key)
-			files, err := curseforge.GetFiles(id)
-			if err != nil {
-				panic(fmt.Errorf("Failed to fetch files from CurseForge, mod id (%d) may not exist: %w", id, err))
-			}
-
-			negotiated := curseforge.NegotiateFile(files, viper.GetString("flavor"))
-			if negotiated.Id == 0 {
-				fmt.Printf("\nNo compatible file found for addon %d, skipping.\n", id)
+		out, errOut := cmd.OutOrStdout(), cmd.ErrOrStderr()
+		client := newClient()
+		failed := 0
+		for _, id := range state.SortedIDs(addons) {
+			entry, err := installLatest(out, client, dest, id, addons[id])
+			if errors.Is(err, errNoCompatibleFile) {
+				fmt.Fprintf(out, "No compatible file found for addon %d, skipping.\n", id)
 				continue
 			}
-			fmt.Printf("\nDownloading: %s... ", negotiated.Filename)
-			file, err := curseforge.DownloadFile(id, negotiated)
 			if err != nil {
-				panic(fmt.Errorf("Could not download file: %w", err))
+				fmt.Fprintln(errOut, "error:", err)
+				failed++
+				continue
 			}
-
-			fmt.Printf("Unpacking... ")
-			dest := viper.GetString("install")
-			folders, err := curseforge.InstallAddon(file, dest)
-			if err != nil {
-				panic(fmt.Errorf("Failed to install addon in target destination"))
+			addons[id] = entry
+			if err := state.Save(addons); err != nil {
+				return err
 			}
-
-			addons[key] = folders
-			viper.Set("addons", addons)
-			viper.WriteConfig()
-			fmt.Printf("[INSTALLED]\n")
 		}
+
+		if failed > 0 {
+			return fmt.Errorf("%d of %d addons failed to update", failed, len(addons))
+		}
+		return nil
 	},
 }
 
