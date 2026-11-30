@@ -45,6 +45,8 @@ will change, then downloads and unpacks only the addons that are out of date.
 		var plan []upgrade
 		upToDate, skipped, failed := 0, 0, 0
 		client := newClient()
+		// Checking makes one request per addon, so say so before the pause.
+		p.Header("Checking %s for updates", ui.Plural(len(addons), "addon"))
 		for _, id := range state.SortedIDs(addons) {
 			entry := addons[id]
 			file, err := latestFile(client, id)

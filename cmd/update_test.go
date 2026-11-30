@@ -138,7 +138,8 @@ func TestUpdate_PlansSkipsAndSummarizes(t *testing.T) {
 		t.Fatalf("update returned an error: %v\n%s", err, out)
 	}
 
-	want := `==> Upgrading 2 outdated addons:
+	want := `==> Checking 3 addons for updates
+==> Upgrading 2 outdated addons:
 Stale Addon 1.9 -> 2.0
 addon 3 unknown -> 3.0
 ==> Downloading Stale-2.0.zip
@@ -173,7 +174,7 @@ func TestUpdate_AllUpToDate(t *testing.T) {
 	if err != nil {
 		t.Fatalf("update returned an error: %v\n%s", err, out)
 	}
-	if out != "1 addon is up to date.\n" {
+	if out != "==> Checking 1 addon for updates\n1 addon is up to date.\n" {
 		t.Errorf("output = %q", out)
 	}
 	if len(*downloads) != 0 {
