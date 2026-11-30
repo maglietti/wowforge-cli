@@ -6,11 +6,12 @@ package cmd
 import (
 	"errors"
 	"fmt"
-	"io"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/m-triassi/wowforge-cli/internal/state"
+	"github.com/m-triassi/wowforge-cli/internal/ui"
 	"github.com/m-triassi/wowforge-cli/pkg/curseforge"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
@@ -44,7 +45,13 @@ update that addon in isolation.`,
 			return err
 		}
 
-		entry, err := installLatest(cmd.OutOrStdout(), newClient(), dest, id, addons[id])
+		client := newClient()
+		file, err := latestFile(client, id)
+		if err != nil {
+			return err
+		}
+		p := ui.New(cmd.OutOrStdout(), cmd.ErrOrStderr())
+		entry, err := installFile(p, client, dest, id, file, addons[id])
 		if err != nil {
 			return err
 		}
@@ -53,36 +60,36 @@ update that addon in isolation.`,
 	},
 }
 
-// installLatest downloads and unpacks the newest file of addon id that is
-// compatible with the configured flavor, and returns entry updated with the
-// file details, installed folders, and a name resolved from the TOC files.
-func installLatest(w io.Writer, client *curseforge.Client, dest string, id int, entry state.Addon) (state.Addon, error) {
+// latestFile returns the newest file of addon id that is compatible with
+// the configured flavor.
+func latestFile(client *curseforge.Client, id int) (curseforge.File, error) {
 	files, err := client.GetFiles(id)
 	if err != nil {
-		return entry, fmt.Errorf("could not fetch files for addon %d: %w", id, err)
+		return curseforge.File{}, fmt.Errorf("could not fetch files for addon %d: %w", id, err)
 	}
-
 	flavor := viper.GetString("flavor")
-	negotiated := client.NegotiateFile(files, flavor)
-	if negotiated.Id == 0 {
-		return entry, fmt.Errorf("%w for addon %d and flavor %q", errNoCompatibleFile, id, flavor)
+	file := client.NegotiateFile(files, flavor)
+	if file.Id == 0 {
+		return curseforge.File{}, fmt.Errorf("%w for addon %d and flavor %q", errNoCompatibleFile, id, flavor)
 	}
+	return file, nil
+}
 
-	fmt.Fprintf(w, "Downloading: %s... ", negotiated.Filename)
-	file, err := client.DownloadFile(id, negotiated)
+// installFile downloads and unpacks file, and returns entry updated with the
+// file details, installed folders, and a name resolved from the TOC files.
+func installFile(p *ui.Printer, client *curseforge.Client, dest string, id int, file curseforge.File, entry state.Addon) (state.Addon, error) {
+	p.Header("Downloading %s", file.Filename)
+	downloaded, err := client.DownloadFile(id, file)
 	if err != nil {
-		fmt.Fprintln(w)
 		return entry, err
 	}
 
-	fmt.Fprint(w, "Unpacking... ")
-	folders, err := client.InstallAddon(file, dest)
+	folders, err := client.InstallAddon(downloaded, dest)
 	if err != nil {
-		fmt.Fprintln(w)
 		return entry, fmt.Errorf("could not install addon %d into %s: %w", id, dest, err)
 	}
 	// The zip is no longer needed; anything left behind is only temp data.
-	_ = os.Remove(file.Location)
+	_ = os.Remove(downloaded.Location)
 
 	entry.FileID = file.Id
 	entry.FileName = file.Filename
@@ -91,8 +98,19 @@ func installLatest(w io.Writer, client *curseforge.Client, dest string, id int, 
 	entry.Folders = folders
 	entry.SetName(state.ResolveName(dest, folders))
 
-	fmt.Fprint(w, "[INSTALLED]\n")
+	p.Header("Installing %s (%s)", joinNonEmpty(displayName(id, entry), entry.Version), ui.Plural(len(folders), "folder"))
 	return entry, nil
+}
+
+// joinNonEmpty joins the non-empty parts with spaces.
+func joinNonEmpty(parts ...string) string {
+	kept := parts[:0:0]
+	for _, part := range parts {
+		if part != "" {
+			kept = append(kept, part)
+		}
+	}
+	return strings.Join(kept, " ")
 }
 
 func init() {

@@ -9,6 +9,7 @@ import (
 
 	"github.com/m-triassi/wowforge-cli/internal/files"
 	"github.com/m-triassi/wowforge-cli/internal/state"
+	"github.com/m-triassi/wowforge-cli/internal/ui"
 	"github.com/spf13/cobra"
 )
 
@@ -30,13 +31,13 @@ installed (shared libraries such as Ace3) are kept.`,
 			return err
 		}
 
-		out := cmd.OutOrStdout()
+		p := ui.New(cmd.OutOrStdout(), cmd.ErrOrStderr())
 		entry, ok := addons[id]
 		if !ok {
 			return fmt.Errorf("addon %d is not installed", id)
 		}
 		if len(entry.Folders) == 0 {
-			fmt.Fprintf(out, "No installed folders are recorded for addon %d. Run \"update\" first so its files can be tracked and removed.\n", id)
+			p.Warn("no installed folders are recorded for %s. Run \"update\" first so its files can be tracked and removed.", errorLabel(id, entry))
 			return nil
 		}
 		installPath, err := installDir()
@@ -44,27 +45,40 @@ installed (shared libraries such as Ace3) are kept.`,
 			return err
 		}
 
+		// Split folders into those to delete and those another tracked addon
+		// still uses, so the header can show the real count.
 		delete(addons, id)
+		var remove, kept []string
+		var keptBy []string
 		for _, folder := range entry.Folders {
-			if owners := state.Owners(addons, folder); len(owners) > 0 {
-				labels := make([]string, len(owners))
-				for i, owner := range owners {
-					labels[i] = addons[owner].Label(owner)
-				}
-				fmt.Fprintf(out, "Kept: %s (also used by %s)\n", folder, strings.Join(labels, ", "))
+			owners := state.Owners(addons, folder)
+			if len(owners) == 0 {
+				remove = append(remove, folder)
 				continue
 			}
+			labels := make([]string, len(owners))
+			for i, owner := range owners {
+				labels[i] = addons[owner].Label(owner)
+			}
+			kept = append(kept, folder)
+			keptBy = append(keptBy, strings.Join(labels, ", "))
+		}
 
-			path, err := filesystem.AddonPath(installPath, folder)
-			if err != nil {
+		paths := make([]string, len(remove))
+		for i, folder := range remove {
+			if paths[i], err = filesystem.AddonPath(installPath, folder); err != nil {
 				return err
 			}
-			fmt.Fprintf(out, "Deleting: %s... ", folder)
+		}
+
+		p.Header("Uninstalling %s (%s)", displayName(id, entry), ui.Plural(len(remove), "folder"))
+		for _, path := range paths {
 			if err := filesystem.Delete(path); err != nil {
-				fmt.Fprintln(out)
 				return err
 			}
-			fmt.Fprint(out, "[DELETED]\n")
+		}
+		for i, folder := range kept {
+			p.Line("Kept %s (also used by %s)", folder, keptBy[i])
 		}
 
 		return state.Save(addons)

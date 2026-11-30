@@ -11,6 +11,8 @@ import (
 	"path/filepath"
 	"strconv"
 
+	"github.com/m-triassi/wowforge-cli/internal/state"
+	"github.com/m-triassi/wowforge-cli/internal/ui"
 	"github.com/m-triassi/wowforge-cli/pkg/curseforge"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
@@ -21,6 +23,10 @@ var cfgFile string
 // configErr holds a config read failure other than "file not found", so
 // commands refuse to run (and overwrite the file) instead of panicking.
 var configErr error
+
+// errReported marks a failure that a command already printed (such as the
+// per-addon errors in a batch run), so Execute exits 1 without repeating it.
+var errReported = errors.New("already reported")
 
 const version = "v1.5.0"
 
@@ -44,7 +50,9 @@ all together.
 // This is called by main.main(). It only needs to happen once to the rootCmd.
 func Execute() {
 	if err := rootCmd.Execute(); err != nil {
-		fmt.Fprintln(rootCmd.ErrOrStderr(), "error:", err)
+		if !errors.Is(err, errReported) {
+			ui.New(rootCmd.OutOrStdout(), rootCmd.ErrOrStderr()).Error("%v", err)
+		}
 		os.Exit(1)
 	}
 }
@@ -110,11 +118,29 @@ func installDir() (string, error) {
 
 // newClient returns a CurseForge client that downloads into
 // <download-dir>/wowforge-cli, or <os.TempDir()>/wowforge-cli when
-// download-dir is not set.
-func newClient() *curseforge.Client {
+// download-dir is not set. It is a variable so command tests can point the
+// client at an httptest.Server.
+var newClient = func() *curseforge.Client {
 	client := curseforge.NewClient()
 	if dir := viper.GetString("download-dir"); dir != "" {
 		client.DownloadPath = filepath.Join(dir, "wowforge-cli")
 	}
 	return client
+}
+
+// displayName is the addon's stored name, or "addon <id>" when none is known.
+func displayName(id int, a state.Addon) string {
+	if a.Name == "" {
+		return fmt.Sprintf("addon %d", id)
+	}
+	return a.Name
+}
+
+// errorLabel names an addon in an error line: "<name> (<id>)", or
+// "addon <id>" when no name is known.
+func errorLabel(id int, a state.Addon) string {
+	if a.Name == "" {
+		return fmt.Sprintf("addon %d", id)
+	}
+	return fmt.Sprintf("%s (%d)", a.Name, id)
 }

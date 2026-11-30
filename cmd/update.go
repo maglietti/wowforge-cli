@@ -8,6 +8,8 @@ import (
 	"fmt"
 
 	"github.com/m-triassi/wowforge-cli/internal/state"
+	"github.com/m-triassi/wowforge-cli/internal/ui"
+	"github.com/m-triassi/wowforge-cli/pkg/curseforge"
 	"github.com/spf13/cobra"
 )
 
@@ -15,8 +17,8 @@ import (
 var updateCmd = &cobra.Command{
 	Use:   "update",
 	Short: "Update all tracked addons",
-	Long: `Fetches the latest version of all addons currently being tracked by wowforge-cli.
-Simply run the command and all files will be downloaded and unpacked.
+	Long: `Checks every tracked addon for a newer file compatible with your flavor, lists what
+will change, then downloads and unpacks only the addons that are out of date.
 `,
 	Args: cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
@@ -29,31 +31,106 @@ Simply run the command and all files will be downloaded and unpacked.
 			return err
 		}
 
-		out, errOut := cmd.OutOrStdout(), cmd.ErrOrStderr()
+		p := ui.New(cmd.OutOrStdout(), cmd.ErrOrStderr())
+		if len(addons) == 0 {
+			p.Line("No addons are tracked. Add one with \"wowforge-cli add <addon id>\".")
+			return nil
+		}
+
+		// Pass 1: find the newest compatible file for every addon.
+		type upgrade struct {
+			id   int
+			file curseforge.File
+		}
+		var plan []upgrade
+		upToDate, skipped, failed := 0, 0, 0
 		client := newClient()
-		failed := 0
 		for _, id := range state.SortedIDs(addons) {
-			entry, err := installLatest(out, client, dest, id, addons[id])
-			if errors.Is(err, errNoCompatibleFile) {
-				fmt.Fprintf(out, "No compatible file found for addon %d, skipping.\n", id)
-				continue
+			entry := addons[id]
+			file, err := latestFile(client, id)
+			switch {
+			case errors.Is(err, errNoCompatibleFile):
+				p.Warn("%s has no file for the configured flavor, skipping", errorLabel(id, entry))
+				skipped++
+			case err != nil:
+				p.Error("%s: %v", errorLabel(id, entry), err)
+				failed++
+			case entry.FileID == file.Id:
+				upToDate++
+			default:
+				plan = append(plan, upgrade{id: id, file: file})
 			}
+		}
+
+		if len(plan) == 0 && failed == 0 && skipped == 0 {
+			if upToDate == 1 {
+				p.Line("1 addon is up to date.")
+			} else {
+				p.Line("All %d addons are up to date.", upToDate)
+			}
+			return nil
+		}
+
+		// Pass 2: show the plan, then install.
+		if len(plan) > 0 {
+			p.Header("Upgrading %d outdated %s:", len(plan), pluralWord(len(plan), "addon"))
+			for _, u := range plan {
+				entry := addons[u.id]
+				p.Line("%s %s -> %s", displayName(u.id, entry), installedVersion(entry), versionOf(u.file))
+			}
+		}
+
+		upgraded := 0
+		for _, u := range plan {
+			entry, err := installFile(p, client, dest, u.id, u.file, addons[u.id])
 			if err != nil {
-				fmt.Fprintln(errOut, "error:", err)
+				p.Error("%s: %v", errorLabel(u.id, addons[u.id]), err)
 				failed++
 				continue
 			}
-			addons[id] = entry
+			addons[u.id] = entry
+			upgraded++
 			if err := state.Save(addons); err != nil {
 				return err
 			}
 		}
 
+		summary := fmt.Sprintf("Upgraded %d, up to date %d, failed %d", upgraded, upToDate, failed)
+		if skipped > 0 {
+			summary += fmt.Sprintf(", skipped %d", skipped)
+		}
+		p.Line("%s", summary)
+
 		if failed > 0 {
-			return fmt.Errorf("%d of %d addons failed to update", failed, len(addons))
+			return errReported
 		}
 		return nil
 	},
+}
+
+// installedVersion is the stored version, or "unknown" for entries saved
+// before versions were tracked.
+func installedVersion(a state.Addon) string {
+	if a.FileID == 0 || a.Version == "" {
+		return "unknown"
+	}
+	return a.Version
+}
+
+// versionOf is the file's display name, falling back to its file name.
+func versionOf(f curseforge.File) string {
+	if f.DisplayName != "" {
+		return f.DisplayName
+	}
+	return f.Filename
+}
+
+// pluralWord returns word with an "s" added when n is not 1.
+func pluralWord(n int, word string) string {
+	if n == 1 {
+		return word
+	}
+	return word + "s"
 }
 
 func init() {

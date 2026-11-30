@@ -1,0 +1,90 @@
+// Package ui prints brew-style output: "==>" header lines, plain lines, and
+// "Warning:" and "Error:" lines. Color is used only when the stream is a
+// terminal and NO_COLOR is unset or empty (https://no-color.org).
+package ui
+
+import (
+	"fmt"
+	"io"
+	"os"
+)
+
+const (
+	reset         = "\033[0m"
+	bold          = "\033[1m"
+	boldBlue      = "\033[1;34m"
+	underYellow   = "\033[4;33m"
+	underRed      = "\033[4;31m"
+	headerArrow   = "==>"
+	warningPrefix = "Warning"
+	errorPrefix   = "Error"
+)
+
+// Printer writes styled lines. Headers and plain lines go to out; warnings
+// and errors go to err. Color is decided per stream.
+type Printer struct {
+	out, err           io.Writer
+	outColor, errColor bool
+}
+
+// New returns a Printer for the given streams, typically cmd.OutOrStdout()
+// and cmd.ErrOrStderr().
+func New(out, err io.Writer) *Printer {
+	return &Printer{
+		out:      out,
+		err:      err,
+		outColor: colorEnabled(out),
+		errColor: colorEnabled(err),
+	}
+}
+
+// colorEnabled reports whether w is a terminal and NO_COLOR is not set.
+// Terminal detection uses only the standard library: a character device is
+// treated as a terminal.
+func colorEnabled(w io.Writer) bool {
+	if os.Getenv("NO_COLOR") != "" {
+		return false
+	}
+	f, ok := w.(*os.File)
+	if !ok {
+		return false
+	}
+	info, err := f.Stat()
+	return err == nil && info.Mode()&os.ModeCharDevice != 0
+}
+
+func style(on bool, code, text string) string {
+	if !on {
+		return text
+	}
+	return code + text + reset
+}
+
+// Header prints "==> <text>", with a bold blue arrow and bold text on a
+// terminal.
+func (p *Printer) Header(format string, a ...any) {
+	fmt.Fprintf(p.out, "%s %s\n", style(p.outColor, boldBlue, headerArrow), style(p.outColor, bold, fmt.Sprintf(format, a...)))
+}
+
+// Line prints an unstyled line.
+func (p *Printer) Line(format string, a ...any) {
+	fmt.Fprintf(p.out, format+"\n", a...)
+}
+
+// Warn prints "Warning: <message>" to the error stream.
+func (p *Printer) Warn(format string, a ...any) {
+	fmt.Fprintf(p.err, "%s: %s\n", style(p.errColor, underYellow, warningPrefix), fmt.Sprintf(format, a...))
+}
+
+// Error prints "Error: <message>" to the error stream.
+func (p *Printer) Error(format string, a ...any) {
+	fmt.Fprintf(p.err, "%s: %s\n", style(p.errColor, underRed, errorPrefix), fmt.Sprintf(format, a...))
+}
+
+// Plural returns "<n> <word>" with an "s" added when n is not 1.
+func Plural(n int, word string) string {
+	if n == 1 {
+		return fmt.Sprintf("%d %s", n, word)
+	}
+	return fmt.Sprintf("%d %ss", n, word)
+}

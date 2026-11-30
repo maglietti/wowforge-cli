@@ -50,8 +50,9 @@ func TestRemove_KeepsSharedFolders(t *testing.T) {
 		t.Fatalf("remove returned an error: %v\n%s", err, out)
 	}
 
-	if !strings.Contains(out, "Kept: Ace3 (also used by WeakAuras 65387)") {
-		t.Errorf("output does not report the kept folder:\n%s", out)
+	want := "==> Uninstalling Deadly Boss Mods (1 folder)\nKept Ace3 (also used by WeakAuras 65387)\n"
+	if !strings.Contains(out, want) {
+		t.Errorf("output = %q, want it to contain %q", out, want)
 	}
 	if _, err := os.Stat(filepath.Join(install, "Ace3")); err != nil {
 		t.Error("shared folder Ace3 was deleted")
