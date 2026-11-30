@@ -64,6 +64,19 @@ func (a *Addon) SetName(name, source string) bool {
 	return true
 }
 
+// RefreshName stores a name re-resolved from files just installed. Unlike
+// SetName it also replaces a name from an equal source, so an install
+// corrects an earlier guess (or picks up a renamed TOC title); only a
+// stronger source is kept. It reports whether the name changed.
+func (a *Addon) RefreshName(name, source string) bool {
+	if name == "" || sourceRank(source) < sourceRank(a.NameSource) {
+		return false
+	}
+	changed := a.Name != name || a.NameSource != source
+	a.Name, a.NameSource = name, source
+	return changed
+}
+
 // Label is the name to show in messages: the stored name followed by the ID,
 // or "addon <id>" when no name is known.
 func (a Addon) Label(id int) string {
@@ -156,7 +169,7 @@ func Backfill(addons map[int]Addon, installPath string) bool {
 		if a.Name != "" || len(a.Folders) == 0 {
 			continue
 		}
-		if a.SetName(ResolveName(installPath, a.Folders)) {
+		if a.SetName(ResolveName(installPath, a.Folders, a.FileName)) {
 			addons[id] = a
 			changed = true
 		}

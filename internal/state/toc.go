@@ -79,11 +79,14 @@ func tocPath(installPath, folder string) (string, bool) {
 	return "", false
 }
 
-// PrimaryFolder picks the folder that represents the addon: the folder whose
-// name is a prefix of every other folder; otherwise the first folder
-// (alphabetically) whose TOC declares no dependencies; otherwise the first
-// folder alphabetically.
-func PrimaryFolder(installPath string, folders []string) string {
+// PrimaryFolder picks the folder that represents the addon, in order:
+//  1. the folder whose name is a prefix of every other folder;
+//  2. the folder whose name begins the downloaded zip's file name, followed
+//     by "-", "_", "." or the end (longest match, ignoring case), so
+//     DBM-Core-12.1.26.zip picks DBM-Core; skipped when fileName is empty;
+//  3. the first folder (alphabetically) whose TOC declares no dependencies;
+//  4. the first folder alphabetically.
+func PrimaryFolder(installPath string, folders []string, fileName string) string {
 	if len(folders) == 0 {
 		return ""
 	}
@@ -103,6 +106,10 @@ func PrimaryFolder(installPath string, folders []string) string {
 		}
 	}
 
+	if match := folderFromFileName(sorted, fileName); match != "" {
+		return match
+	}
+
 	for _, candidate := range sorted {
 		path, ok := tocPath(installPath, candidate)
 		if !ok {
@@ -115,11 +122,29 @@ func PrimaryFolder(installPath string, folders []string) string {
 	return sorted[0]
 }
 
+// folderFromFileName returns the longest folder name that begins fileName
+// and is followed by "-", "_", "." or the end of the name, ignoring case.
+func folderFromFileName(folders []string, fileName string) string {
+	name := strings.ToLower(fileName)
+	best := ""
+	for _, folder := range folders {
+		rest, found := strings.CutPrefix(name, strings.ToLower(folder))
+		if !found || (rest != "" && !strings.ContainsRune("-_.", rune(rest[0]))) {
+			continue
+		}
+		if len(folder) > len(best) {
+			best = folder
+		}
+	}
+	return best
+}
+
 // ResolveName returns the addon name from the primary folder's TOC title
 // (source "toc"), falling back to the primary folder name (source "folder").
-// It returns empty strings when no folders are recorded.
-func ResolveName(installPath string, folders []string) (name, source string) {
-	primary := PrimaryFolder(installPath, folders)
+// fileName is the downloaded zip's name, or empty when unknown (see
+// PrimaryFolder). It returns empty strings when no folders are recorded.
+func ResolveName(installPath string, folders []string, fileName string) (name, source string) {
+	primary := PrimaryFolder(installPath, folders, fileName)
 	if primary == "" {
 		return "", ""
 	}

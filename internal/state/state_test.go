@@ -179,6 +179,23 @@ func TestSetName_PrefersStrongerSources(t *testing.T) {
 	}
 }
 
+func TestRefreshName_CorrectsEqualOrWeakerSources(t *testing.T) {
+	// A migration backfill guessed the wrong folder's title.
+	a := Addon{Name: "<DBM Core> Status Bar Timers", NameSource: SourceTOC}
+	if !a.RefreshName("<DBM Core> Main Core", SourceTOC) || a.Name != "<DBM Core> Main Core" {
+		t.Fatalf("toc name was not corrected: %+v", a)
+	}
+	if !a.RefreshName("Main Core API", SourceAPI) {
+		t.Fatal("api name did not replace toc name")
+	}
+	if a.RefreshName("<DBM Core> Main Core", SourceTOC) || a.Name != "Main Core API" {
+		t.Fatalf("toc name replaced api name: %+v", a)
+	}
+	if a.RefreshName("", SourceAPI) {
+		t.Fatal("empty name was stored")
+	}
+}
+
 func TestOwners(t *testing.T) {
 	addons := map[int]Addon{
 		65387: {Folders: []string{"WeakAuras", "Ace3"}},

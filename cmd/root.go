@@ -4,10 +4,12 @@ Copyright © 2023 Massimo Triassi <contact@triassi.ca>
 package cmd
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io/fs"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"strconv"
 
@@ -49,7 +51,21 @@ all together.
 // Execute adds all child commands to the root command and sets flags appropriately.
 // This is called by main.main(). It only needs to happen once to the rootCmd.
 func Execute() {
-	if err := rootCmd.Execute(); err != nil {
+	// The first Ctrl-C cancels the command context so a download can stop
+	// cleanly; after that, signal handling is reset so a second Ctrl-C
+	// exits immediately.
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	go func() {
+		<-ctx.Done()
+		stop()
+	}()
+
+	err := rootCmd.ExecuteContext(ctx)
+	stop()
+	if err != nil {
+		if errors.Is(err, context.Canceled) {
+			err = errors.New("interrupted")
+		}
 		if !errors.Is(err, errReported) {
 			ui.New(rootCmd.OutOrStdout(), rootCmd.ErrOrStderr()).Error("%v", err)
 		}
@@ -67,7 +83,6 @@ func initConfig() {
 	if cfgFile != "" {
 		// Use config file from the flag.
 		viper.SetConfigFile(cfgFile)
-		fmt.Fprintln(os.Stderr, "Using config file:", cfgFile)
 	} else {
 		//Find home directory.
 		home, err := os.UserHomeDir()

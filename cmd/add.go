@@ -4,11 +4,15 @@ Copyright © 2023 Massimo Triassi <contact@triassi.ca>
 package cmd
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/m-triassi/wowforge-cli/internal/state"
 	"github.com/m-triassi/wowforge-cli/internal/ui"
@@ -50,8 +54,18 @@ update that addon in isolation.`,
 		if err != nil {
 			return err
 		}
+
 		p := ui.New(cmd.OutOrStdout(), cmd.ErrOrStderr())
-		entry, err := installFile(p, client, dest, id, file, addons[id])
+		label := func(id int) string { return errorLabel(id, addons[id]) }
+		fetched, failed, err := fetchAll(cmd.Context(), p, client, []download{{id: id, file: file}}, label)
+		if err != nil {
+			return err
+		}
+		if failed > 0 {
+			return errReported
+		}
+
+		entry, err := installDownloaded(p, client, dest, id, fetched[0].file, addons[id])
 		if err != nil {
 			return err
 		}
@@ -75,31 +89,86 @@ func latestFile(client *curseforge.Client, id int) (curseforge.File, error) {
 	return file, nil
 }
 
-// installFile downloads and unpacks file, and returns entry updated with the
-// file details, installed folders, and a name resolved from the TOC files.
-func installFile(p *ui.Printer, client *curseforge.Client, dest string, id int, file curseforge.File, entry state.Addon) (state.Addon, error) {
-	p.Header("Downloading %s", file.Filename)
-	downloaded, err := client.DownloadFile(id, file)
-	if err != nil {
-		return entry, err
+// download is one addon file to fetch; after fetching, file.Location is set.
+type download struct {
+	id   int
+	file curseforge.File
+}
+
+// fetchAll is the fetch phase: it downloads each file in turn with a
+// progress row. A failed download prints "Error: <label>: <reason>" right
+// after its row, is counted in failed, and the rest continue. If ctx is
+// cancelled, every zip fetched so far is deleted and the context error is
+// returned.
+func fetchAll(ctx context.Context, p *ui.Printer, client *curseforge.Client, downloads []download, label func(id int) string) (fetched []download, failed int, err error) {
+	p.Header("Fetching %s", ui.Plural(len(downloads), "download"))
+
+	nameWidth := 0
+	for _, d := range downloads {
+		nameWidth = max(nameWidth, utf8.RuneCountInString(d.file.Filename))
 	}
 
-	folders, err := client.InstallAddon(downloaded, dest)
+	for _, d := range downloads {
+		row := p.StartProgress(d.file.Filename, nameWidth)
+		got, err := client.Download(ctx, d.id, d.file, row.Update)
+		if err != nil {
+			row.Fail()
+			if ctx.Err() != nil {
+				for _, f := range fetched {
+					_ = os.Remove(f.file.Location)
+				}
+				return nil, 0, ctx.Err()
+			}
+			p.Error("%s: %v", label(d.id), err)
+			failed++
+			continue
+		}
+		row.Done()
+		d.file = got
+		fetched = append(fetched, d)
+	}
+	return fetched, failed, nil
+}
+
+// installDownloaded is the install phase for one addon: it unpacks the
+// downloaded zip, deletes it, and returns entry updated with the file
+// details, installed folders, and a name resolved from the TOC files.
+func installDownloaded(p *ui.Printer, client *curseforge.Client, dest string, id int, file curseforge.File, entry state.Addon) (state.Addon, error) {
+	folders, err := client.InstallAddon(file, dest)
+	// The zip is no longer needed either way; leftovers are only temp data.
+	_ = os.Remove(file.Location)
 	if err != nil {
 		return entry, fmt.Errorf("could not install addon %d into %s: %w", id, dest, err)
 	}
-	// The zip is no longer needed; anything left behind is only temp data.
-	_ = os.Remove(downloaded.Location)
 
 	entry.FileID = file.Id
 	entry.FileName = file.Filename
 	entry.Version = file.DisplayName
 	entry.FileDate = file.DateCreated.UTC().Format(time.RFC3339Nano)
 	entry.Folders = folders
-	entry.SetName(state.ResolveName(dest, folders))
+	entry.RefreshName(state.ResolveName(dest, folders, file.Filename))
 
-	p.Header("Installing %s (%s)", joinNonEmpty(displayName(id, entry), entry.Version), ui.Plural(len(folders), "folder"))
+	p.Header("Installing %s", joinNonEmpty(displayName(id, entry), entry.Version))
+	primary := filepath.Join(dest, state.PrimaryFolder(dest, folders, file.Filename))
+	p.Line("%s: %s, %s", primary, ui.Plural(len(folders), "folder"), ui.Size(folderSize(dest, folders)))
 	return entry, nil
+}
+
+// folderSize is the total size of the regular files in the given folders.
+func folderSize(dest string, folders []string) int64 {
+	var total int64
+	for _, folder := range folders {
+		_ = filepath.WalkDir(filepath.Join(dest, folder), func(_ string, d fs.DirEntry, err error) error {
+			if err != nil || !d.Type().IsRegular() {
+				return nil
+			}
+			if info, err := d.Info(); err == nil {
+				total += info.Size()
+			}
+			return nil
+		})
+	}
+	return total
 }
 
 // joinNonEmpty joins the non-empty parts with spaces.

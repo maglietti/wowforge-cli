@@ -38,11 +38,7 @@ will change, then downloads and unpacks only the addons that are out of date.
 		}
 
 		// Pass 1: find the newest compatible file for every addon.
-		type upgrade struct {
-			id   int
-			file curseforge.File
-		}
-		var plan []upgrade
+		var plan []download
 		upToDate, skipped, failed := 0, 0, 0
 		client := newClient()
 		// Checking makes one request per addon, so say so before the pause.
@@ -60,7 +56,7 @@ will change, then downloads and unpacks only the addons that are out of date.
 			case entry.FileID == file.Id:
 				upToDate++
 			default:
-				plan = append(plan, upgrade{id: id, file: file})
+				plan = append(plan, download{id: id, file: file})
 			}
 		}
 
@@ -83,8 +79,18 @@ will change, then downloads and unpacks only the addons that are out of date.
 		}
 
 		upgraded := 0
+		if len(plan) > 0 {
+			// Pass 3: fetch every download, then install what arrived.
+			label := func(id int) string { return errorLabel(id, addons[id]) }
+			fetched, fetchFailed, err := fetchAll(cmd.Context(), p, client, plan, label)
+			if err != nil {
+				return err
+			}
+			failed += fetchFailed
+			plan = fetched
+		}
 		for _, u := range plan {
-			entry, err := installFile(p, client, dest, u.id, u.file, addons[u.id])
+			entry, err := installDownloaded(p, client, dest, u.id, u.file, addons[u.id])
 			if err != nil {
 				p.Error("%s: %v", errorLabel(u.id, addons[u.id]), err)
 				failed++

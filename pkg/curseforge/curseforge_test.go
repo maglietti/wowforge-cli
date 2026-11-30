@@ -2,6 +2,7 @@ package curseforge
 
 import (
 	"archive/zip"
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -166,7 +167,7 @@ func TestClient_GetFiles(t *testing.T) {
 			t.Errorf("unexpected path %q", r.URL.Path)
 		}
 		w.Header().Set("Content-Type", "application/json")
-		w.Write([]byte(`{"data":[{"id":9801507,"fileName":"Details.zip","displayName":"Details.20261124.15450.172","gameVersionTypeIds":[517],"dateCreated":"2026-11-24T22:56:50.793Z"}]}`))
+		w.Write([]byte(`{"data":[{"id":9801507,"fileName":"Details.zip","displayName":"Details.20261124.15450.172","fileLength":7226339,"gameVersionTypeIds":[517],"dateCreated":"2026-11-24T22:56:50.793Z"}]}`))
 	})
 
 	files, err := client.GetFiles(61284)
@@ -177,7 +178,7 @@ func TestClient_GetFiles(t *testing.T) {
 		t.Fatalf("got %d files, want 1", len(files.Data))
 	}
 	got := files.Data[0]
-	if got.Id != 9801507 || got.DisplayName != "Details.20261124.15450.172" {
+	if got.Id != 9801507 || got.DisplayName != "Details.20261124.15450.172" || got.FileLength != 7226339 {
 		t.Errorf("decoded file = %+v", got)
 	}
 }
@@ -272,5 +273,77 @@ func TestClient_DownloadFile_ErrorStatus(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(client.DownloadPath, "Addon.zip")); !os.IsNotExist(err) {
 		t.Error("an error response was saved as the zip")
+	}
+}
+
+func TestClient_Download_ReportsProgress(t *testing.T) {
+	body := strings.Repeat("x", 100_000)
+	tests := []struct {
+		name          string
+		contentLength bool
+		fileLength    int64
+		wantTotal     int64
+	}{
+		{name: "total from Content-Length", contentLength: true, fileLength: 5, wantTotal: 100_000},
+		{name: "total from fileLength", fileLength: 100_000, wantTotal: 100_000},
+		{name: "total unknown", wantTotal: 0},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			client := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+				if tt.contentLength {
+					w.Header().Set("Content-Length", "100000")
+				} else {
+					// Flushing before writing forces chunked encoding, so
+					// no Content-Length is sent.
+					w.(http.Flusher).Flush()
+				}
+				w.Write([]byte(body))
+			})
+
+			var lastDone, lastTotal int64
+			calls := 0
+			_, err := client.Download(context.Background(), 1, File{Id: 2, Filename: "Addon.zip", FileLength: tt.fileLength},
+				func(done, total int64) {
+					calls++
+					lastDone, lastTotal = done, total
+				})
+			if err != nil {
+				t.Fatalf("Download returned an error: %v", err)
+			}
+			if calls < 2 {
+				t.Errorf("progress called %d times, want an initial call and at least one update", calls)
+			}
+			if lastDone != int64(len(body)) || lastTotal != tt.wantTotal {
+				t.Errorf("last progress = %d/%d, want %d/%d", lastDone, lastTotal, len(body), tt.wantTotal)
+			}
+		})
+	}
+}
+
+func TestClient_Download_CancelRemovesPartialFile(t *testing.T) {
+	release := make(chan struct{})
+	client := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Length", "200000")
+		w.Write([]byte(strings.Repeat("x", 1000)))
+		w.(http.Flusher).Flush()
+		select {
+		case <-release:
+		case <-r.Context().Done():
+		}
+	})
+	defer close(release)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	_, err := client.Download(ctx, 1, File{Id: 2, Filename: "Addon.zip"}, func(done, total int64) {
+		if done > 0 {
+			cancel()
+		}
+	})
+	if err == nil {
+		t.Fatal("Download returned no error after cancellation")
+	}
+	if _, err := os.Stat(filepath.Join(client.DownloadPath, "Addon.zip")); !os.IsNotExist(err) {
+		t.Error("cancelled download left a partial file")
 	}
 }

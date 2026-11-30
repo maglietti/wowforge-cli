@@ -2,6 +2,7 @@ package curseforge
 
 import (
 	"archive/zip"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -57,6 +58,7 @@ type File struct {
 	Id                 int       `json:"id"`
 	Filename           string    `json:"fileName"`
 	DisplayName        string    `json:"displayName"`
+	FileLength         int64     `json:"fileLength"`
 	GameVersions       []string  `json:"gameVersions"`
 	GameVersionTypeIds []int     `json:"gameVersionTypeIds"`
 	DateCreated        time.Time `json:"dateCreated"`
@@ -106,13 +108,22 @@ func DownloadFile(modId int, file File) (File, error) {
 // DownloadFile saves the file into c.DownloadPath and returns it with
 // Location set. A non-200 response is an error and leaves no file behind.
 func (c *Client) DownloadFile(modId int, file File) (File, error) {
+	return c.Download(context.Background(), modId, file, nil)
+}
+
+// Download is DownloadFile with cancellation and progress reporting. When
+// progress is not nil it is called as bytes arrive with the bytes written
+// so far and the total size: the response's Content-Length, else
+// file.FileLength, else 0 (unknown). A cancelled or failed download removes
+// its partial file.
+func (c *Client) Download(ctx context.Context, modId int, file File, progress func(done, total int64)) (File, error) {
 	endpoint := fmt.Sprintf("/mods/%d/files/%d/download", modId, file.Id)
 	if err := os.MkdirAll(c.DownloadPath, 0o755); err != nil {
 		return File{}, fmt.Errorf("could not create download folder %s: %w", c.DownloadPath, err)
 	}
 	dest := filepath.Join(c.DownloadPath, downloadName(file))
 
-	req, err := http.NewRequest(http.MethodGet, c.APIHost+endpoint, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.APIHost+endpoint, nil)
 	if err != nil {
 		return File{}, fmt.Errorf("could not build download request: %w", err)
 	}
@@ -129,10 +140,22 @@ func (c *Client) DownloadFile(modId int, file File) (File, error) {
 	if err != nil {
 		return File{}, fmt.Errorf("could not create %s: %w", dest, err)
 	}
-	if _, err := io.Copy(out, resp.Body); err != nil {
+	var w io.Writer = out
+	if progress != nil {
+		total := resp.ContentLength
+		if total <= 0 {
+			total = file.FileLength
+		}
+		if total < 0 {
+			total = 0
+		}
+		progress(0, total)
+		w = &progressWriter{w: out, total: total, report: progress}
+	}
+	if _, err := io.Copy(w, resp.Body); err != nil {
 		out.Close()
 		os.Remove(dest)
-		return File{}, fmt.Errorf("could not write %s: %w", dest, err)
+		return File{}, fmt.Errorf("could not download %s: %w", file.Filename, err)
 	}
 	if err := out.Close(); err != nil {
 		os.Remove(dest)
@@ -141,6 +164,21 @@ func (c *Client) DownloadFile(modId int, file File) (File, error) {
 
 	file.Location = dest
 	return file, nil
+}
+
+// progressWriter reports the running byte count after every write.
+type progressWriter struct {
+	w      io.Writer
+	done   int64
+	total  int64
+	report func(done, total int64)
+}
+
+func (p *progressWriter) Write(b []byte) (int, error) {
+	n, err := p.w.Write(b)
+	p.done += int64(n)
+	p.report(p.done, p.total)
+	return n, err
 }
 
 // downloadName keeps a server-supplied file name from escaping DownloadPath.

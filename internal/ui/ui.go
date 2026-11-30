@@ -13,6 +13,9 @@ const (
 	reset         = "\033[0m"
 	bold          = "\033[1m"
 	boldBlue      = "\033[1;34m"
+	blue          = "\033[34m"
+	green         = "\033[32m"
+	red           = "\033[31m"
 	underYellow   = "\033[4;33m"
 	underRed      = "\033[4;31m"
 	headerArrow   = "==>"
@@ -25,6 +28,11 @@ const (
 type Printer struct {
 	out, err           io.Writer
 	outColor, errColor bool
+	// live is true when out is a terminal that can redraw a line in place,
+	// which progress rows need. NO_COLOR does not affect it.
+	live bool
+	// width returns the terminal width in columns.
+	width func() int
 }
 
 // New returns a Printer for the given streams, typically cmd.OutOrStdout()
@@ -35,16 +43,19 @@ func New(out, err io.Writer) *Printer {
 		err:      err,
 		outColor: colorEnabled(out),
 		errColor: colorEnabled(err),
+		live:     isTerminal(out) && os.Getenv("TERM") != "dumb",
+		width:    func() int { return terminalWidth(out) },
 	}
 }
 
 // colorEnabled reports whether w is a terminal and NO_COLOR is not set.
-// Terminal detection uses only the standard library: a character device is
-// treated as a terminal.
 func colorEnabled(w io.Writer) bool {
-	if os.Getenv("NO_COLOR") != "" {
-		return false
-	}
+	return os.Getenv("NO_COLOR") == "" && isTerminal(w)
+}
+
+// isTerminal reports whether w is a terminal. It uses only the standard
+// library: a character device is treated as a terminal.
+func isTerminal(w io.Writer) bool {
 	f, ok := w.(*os.File)
 	if !ok {
 		return false
