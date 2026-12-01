@@ -77,6 +77,11 @@ func (p *Printer) Header(format string, a ...any) {
 	fmt.Fprintf(p.out, "%s %s\n", style(p.outColor, boldBlue, headerArrow), style(p.outColor, bold, fmt.Sprintf(format, a...)))
 }
 
+// Bold prints a line in bold on a terminal.
+func (p *Printer) Bold(format string, a ...any) {
+	fmt.Fprintln(p.out, style(p.outColor, bold, fmt.Sprintf(format, a...)))
+}
+
 // Line prints an unstyled line.
 func (p *Printer) Line(format string, a ...any) {
 	fmt.Fprintf(p.out, format+"\n", a...)

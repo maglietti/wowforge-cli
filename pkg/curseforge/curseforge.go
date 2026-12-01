@@ -211,15 +211,11 @@ func (c *Client) InstallAddon(file File, dest string) ([]string, error) {
 	}
 
 	targets := make([]string, len(archive.File))
-	folders := map[string]bool{}
 	for i, entry := range archive.File {
 		if !filepath.IsLocal(filepath.FromSlash(entry.Name)) {
 			return nil, fmt.Errorf("zip entry %q would be written outside %s; refusing to install", entry.Name, destination)
 		}
 		targets[i] = filepath.Join(destination, filepath.FromSlash(entry.Name))
-		if top, _, found := strings.Cut(entry.Name, "/"); found && top != "" {
-			folders[top] = true
-		}
 	}
 
 	for i, entry := range archive.File {
@@ -227,13 +223,36 @@ func (c *Client) InstallAddon(file File, dest string) ([]string, error) {
 			return nil, err
 		}
 	}
+	return topFolders(archive.File), nil
+}
 
+// ZipFolders returns the sorted top-level folder names in the zip at path,
+// without extracting anything. Commands use it to compare a new version's
+// folders with the installed ones before unpacking.
+func ZipFolders(path string) ([]string, error) {
+	archive, err := zip.OpenReader(path)
+	if err != nil {
+		return nil, fmt.Errorf("could not open zip file %s: %w", path, err)
+	}
+	defer archive.Close()
+	return topFolders(archive.File), nil
+}
+
+// topFolders returns the sorted, unique top-level folder names of the
+// entries. Files at the top level are not folders and are left out.
+func topFolders(entries []*zip.File) []string {
+	folders := map[string]bool{}
+	for _, entry := range entries {
+		if top, _, found := strings.Cut(entry.Name, "/"); found && top != "" {
+			folders[top] = true
+		}
+	}
 	names := make([]string, 0, len(folders))
 	for name := range folders {
 		names = append(names, name)
 	}
 	slices.Sort(names)
-	return names, nil
+	return names
 }
 
 // extract writes one zip entry. It is a separate function so each file

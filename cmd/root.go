@@ -5,13 +5,16 @@ package cmd
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"os/signal"
 	"path/filepath"
 	"strconv"
+	"strings"
 
 	"github.com/m-triassi/wowforge-cli/internal/state"
 	"github.com/m-triassi/wowforge-cli/internal/ui"
@@ -38,8 +41,10 @@ var rootCmd = &cobra.Command{
 	Version: version,
 	Short:   "A light installer for fetching your latest addons for WoW",
 	Long: `wowforge-cli is a light-weight command line utility that can fetch the latest versions
-of your chosen addons. It maintains a list of tracked addons for you, and allows you to update them
-all together.
+of your chosen addons. It maintains a list of tracked addons for you, and allows you to upgrade them
+all together. Its commands follow Homebrew: install, uninstall, upgrade, outdated, list, pin, and so on.
+
+search, info, and installing by slug need a CurseForge API key; everything else works without one.
 `,
 	SilenceUsage:  true,
 	SilenceErrors: true,
@@ -141,6 +146,82 @@ var newClient = func() *curseforge.Client {
 		client.DownloadPath = filepath.Join(dir, "wowforge-cli")
 	}
 	return client
+}
+
+// newCoreClient returns a client for the official CurseForge API using the
+// configured key. It is a variable so command tests can point it at an
+// httptest.Server.
+var newCoreClient = func() *curseforge.CoreClient {
+	return curseforge.NewCoreClient(viper.GetString("api-key"))
+}
+
+// keyError turns curseforge.ErrNoAPIKey into instructions for getting a key.
+// what names the action that needs the key, such as `"search"`.
+func keyError(what string, err error) error {
+	if !errors.Is(err, curseforge.ErrNoAPIKey) {
+		return err
+	}
+	return fmt.Errorf(`%s needs a CurseForge API key.
+Get one at https://console.curseforge.com, then run:
+  wowforge-cli set --api-key <key>`, what)
+}
+
+// parseIDs parses addon ID arguments and drops duplicates, keeping order.
+func parseIDs(args []string) ([]int, error) {
+	var ids []int
+	for _, arg := range args {
+		id, err := parseID(arg)
+		if err != nil {
+			return nil, err
+		}
+		if !containsInt(ids, id) {
+			ids = append(ids, id)
+		}
+	}
+	return ids, nil
+}
+
+func containsInt(list []int, v int) bool {
+	for _, x := range list {
+		if x == v {
+			return true
+		}
+	}
+	return false
+}
+
+// isSlug reports whether an argument is a slug rather than an addon ID: any
+// argument that is not all digits.
+func isSlug(arg string) bool {
+	return strings.TrimLeft(arg, "0123456789") != ""
+}
+
+// printJSON writes v as indented JSON, the shape --json output promises.
+func printJSON(w io.Writer, v any) error {
+	data, err := json.MarshalIndent(v, "", "  ")
+	if err != nil {
+		return fmt.Errorf("could not encode JSON: %w", err)
+	}
+	_, err = fmt.Fprintln(w, string(data))
+	return err
+}
+
+// addonJSON is the --json shape for a tracked addon: the saved entry plus
+// its ID.
+type addonJSON struct {
+	ID int `json:"id"`
+	state.Addon
+}
+
+// addonURL is an addon's CurseForge page when its slug is known.
+func addonURL(slug string) string {
+	return "https://www.curseforge.com/wow/addons/" + slug
+}
+
+// projectURL is a CurseForge URL that redirects to the addon page, for when
+// only the ID is known.
+func projectURL(id int) string {
+	return fmt.Sprintf("https://www.curseforge.com/projects/%d", id)
 }
 
 // displayName is the addon's stored name, or "addon <id>" when none is known.

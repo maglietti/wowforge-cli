@@ -25,6 +25,8 @@ type fakeAddon struct {
 	status  int // non-zero: the files endpoint returns this status
 	// downloadStatus, when non-zero, is returned by the download endpoint.
 	downloadStatus int
+	// extra lists more top-level folders in the zip, each with a TOC.
+	extra []string
 }
 
 // fakeCurseForge serves the files and download endpoints for the given
@@ -56,6 +58,10 @@ func fakeCurseForge(t *testing.T, addons map[int]fakeAddon) *[]string {
 			zw := zip.NewWriter(&buf)
 			f, _ := zw.Create(a.folder + "/" + a.folder + ".toc")
 			fmt.Fprintf(f, "## Title: %s\n", a.title)
+			for _, extra := range a.extra {
+				f, _ := zw.Create(extra + "/" + extra + ".toc")
+				fmt.Fprintf(f, "## Title: %s\n## Dependencies: %s\n", extra, a.folder)
+			}
 			zw.Close()
 			w.Write(buf.Bytes())
 		})
@@ -159,7 +165,7 @@ addon 3 unknown -> 3.0
 ` + filepath.Join(install, "Stale") + `: 1 folder, 22B
 ==> Installing Legacy Addon 3.0
 ` + filepath.Join(install, "Legacy") + `: 1 folder, 23B
-Upgraded 2, up to date 1, failed 0
+Upgraded 2, up to date 1, pinned 0, failed 0
 `
 	if out != want {
 		t.Errorf("output =\n%s\nwant\n%s", out, want)
@@ -215,7 +221,7 @@ func TestUpdate_ContinuesPastFailures(t *testing.T) {
 	if !strings.Contains(out, "==> Installing Stale Addon 2.0\n") {
 		t.Errorf("the other addon was not upgraded:\n%s", out)
 	}
-	if !strings.HasSuffix(out, "Upgraded 1, up to date 0, failed 1\n") {
+	if !strings.HasSuffix(out, "Upgraded 1, up to date 0, pinned 0, failed 1\n") {
 		t.Errorf("summary missing or wrong:\n%s", out)
 	}
 }
@@ -247,7 +253,7 @@ func TestUpdate_FailedDownloadIsSkipped(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(install, "Gone")); !os.IsNotExist(err) {
 		t.Error("failed download left files in AddOns")
 	}
-	if !strings.HasSuffix(out, "Upgraded 1, up to date 0, failed 1\n") {
+	if !strings.HasSuffix(out, "Upgraded 1, up to date 0, pinned 0, failed 1\n") {
 		t.Errorf("summary missing or wrong:\n%s", out)
 	}
 	if got := savedAddons(t, config)["1"]["file_id"]; got != float64(9) {

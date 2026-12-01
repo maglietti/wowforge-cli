@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
 	"github.com/spf13/viper"
 )
 
@@ -16,6 +18,7 @@ import (
 func runCommand(t *testing.T, config string, args ...string) (string, error) {
 	t.Helper()
 	viper.Reset()
+	resetFlags(rootCmd)
 	t.Cleanup(func() {
 		viper.Reset()
 		cfgFile = ""
@@ -26,6 +29,21 @@ func runCommand(t *testing.T, config string, args ...string) (string, error) {
 	rootCmd.SetArgs(append([]string{"--config", config}, args...))
 	err := rootCmd.Execute()
 	return out.String(), err
+}
+
+// resetFlags restores every flag to its default. Cobra keeps flag values
+// between Execute calls in one process, so without this a --json from one
+// test would leak into the next.
+func resetFlags(cmd *cobra.Command) {
+	reset := func(f *pflag.Flag) {
+		_ = f.Value.Set(f.DefValue)
+		f.Changed = false
+	}
+	cmd.Flags().VisitAll(reset)
+	cmd.PersistentFlags().VisitAll(reset)
+	for _, sub := range cmd.Commands() {
+		resetFlags(sub)
+	}
 }
 
 func TestRemove_KeepsSharedFolders(t *testing.T) {
@@ -90,15 +108,20 @@ func TestRemove_Errors(t *testing.T) {
 		args []string
 		want string
 	}{
-		{name: "not tracked", args: []string{"remove", "123"}, want: "addon 123 is not installed"},
+		{name: "not tracked", args: []string{"remove", "123"}, want: "Error: addon 123 is not installed"},
 		{name: "not a number", args: []string{"remove", "abc"}, want: "positive integer"},
 		{name: "zero", args: []string{"remove", "0"}, want: "positive integer"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			_, err := runCommand(t, config, tt.args...)
-			if err == nil || !strings.Contains(err.Error(), tt.want) {
-				t.Errorf("error = %v, want one containing %q", err, tt.want)
+			out, err := runCommand(t, config, tt.args...)
+			if err == nil {
+				t.Fatal("no error returned")
+			}
+			// Per-addon errors are printed by the command; argument errors
+			// are returned for Execute to print.
+			if !strings.Contains(out, tt.want) && !strings.Contains(err.Error(), tt.want) {
+				t.Errorf("output %q and error %v do not contain %q", out, err, tt.want)
 			}
 		})
 	}

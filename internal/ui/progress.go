@@ -10,9 +10,9 @@ import (
 )
 
 const (
-	// checkMark is U+2714 followed by U+FE0E, which forces text (not emoji)
+	// CheckMark is U+2714 followed by U+FE0E, which forces text (not emoji)
 	// rendering, as brew does.
-	checkMark = "✔︎"
+	CheckMark = "✔︎"
 	crossMark = "✘"
 
 	redrawInterval = 50 * time.Millisecond
@@ -126,7 +126,7 @@ func (r *Progress) draw(state rowState, prefix, suffix string) {
 func (r *Progress) status(state rowState, color bool) string {
 	switch state {
 	case rowDone:
-		return style(color, green, checkMark)
+		return style(color, green, CheckMark)
 	case rowFailed:
 		return style(color, red, crossMark)
 	}

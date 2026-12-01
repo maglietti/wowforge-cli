@@ -4,7 +4,6 @@ Copyright © 2023 Massimo Triassi <contact@triassi.ca>
 package cmd
 
 import (
-	"encoding/json"
 	"fmt"
 	"sort"
 	"strings"
@@ -34,13 +33,7 @@ the path in quotations or escape all spaces, like so:
 			return fmt.Errorf("could not write settings to %s: %w", viper.ConfigFileUsed(), err)
 		}
 
-		settings, err := json.MarshalIndent(viper.AllSettings(), "", "  ")
-		if err != nil {
-			return fmt.Errorf("could not read settings: %w", err)
-		}
-
-		fmt.Fprintln(cmd.OutOrStdout(), string(settings))
-		return nil
+		return printSettings(cmd.OutOrStdout())
 	},
 	Args: cobra.NoArgs,
 	PreRunE: func(cmd *cobra.Command, args []string) error {
