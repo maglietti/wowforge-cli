@@ -88,6 +88,13 @@ Once you've found the path use the `set` command to set the path:
 wowforge-cli set --install "/path/to/Games/battlenet/drive_c/Program Files (x86)/World of Warcraft/_retail_/Interface/AddOns/"
 ```
 
+If you play a version other than retail, also set your flavor so the right files are installed (`retail`, `classic`, `tbc`, `cata`, `mop`, or `forever`), then check the result:
+
+```bash
+wowforge-cli set --flavor classic
+wowforge-cli doctor
+```
+
 ## Usage
 
 `wowforge-cli` follows [Homebrew](https://brew.sh/)'s command names, so `install`, `upgrade`, `outdated`, `list`, and `pin` do what a brew user expects. The commands from earlier releases (`add`, `update`, `remove`) still work as aliases.

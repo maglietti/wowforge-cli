@@ -87,6 +87,40 @@ func TestDoctor_FindsProblems(t *testing.T) {
 	}
 }
 
+func TestDoctor_FlavorAndPath(t *testing.T) {
+	tests := []struct {
+		folder, flavor string
+		warn           string // empty: no flavor warning expected
+	}{
+		{"_retail_", "retail", ""},
+		{"_retail_", "mop", "the install path is a retail folder (_retail_) but the flavor is mop"},
+		{"_forever_", "forever", ""},
+		{"_forever_", "retail", "the install path is a WoW Forever folder (_forever_) but the flavor is retail"},
+		{"_classic_era_", "classic", ""},
+		{"_classic_era_", "tbc", "the install path is a Classic Era folder (_classic_era_) but the flavor is tbc"},
+		{"_classic_", "retail", "the install path is a classic folder but the flavor is retail"},
+		{"_classic_", "mop", ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.folder+" "+tt.flavor, func(t *testing.T) {
+			tmp := t.TempDir()
+			install := filepath.Join(tmp, tt.folder, "Interface", "AddOns")
+			mkdirs(t, install)
+			config := filepath.Join(tmp, "config.json")
+			os.WriteFile(config, []byte(`{"schema": 2, "install": "`+install+`", "flavor": "`+tt.flavor+`", "addons": {}}`), 0o600)
+
+			out, _ := runCommand(t, config, "doctor")
+			flavorSection := out[strings.Index(out, "==> Flavor"):strings.Index(out, "==> CurseForge API key")]
+			if tt.warn == "" && strings.Contains(flavorSection, "warn") {
+				t.Errorf("unexpected flavor warning:\n%s", flavorSection)
+			}
+			if tt.warn != "" && !strings.Contains(flavorSection, "warn   "+tt.warn) {
+				t.Errorf("flavor section =\n%s\nwant warning %q", flavorSection, tt.warn)
+			}
+		})
+	}
+}
+
 func TestDoctor_FreshConfigIsNotLegacy(t *testing.T) {
 	tmp := t.TempDir()
 	install := filepath.Join(tmp, "_retail_", "Interface", "AddOns")
@@ -121,6 +155,9 @@ func TestDoctor_Errors(t *testing.T) {
 		}
 		if !strings.Contains(out, "error  "+config+": could not read config file") {
 			t.Errorf("doctor did not report the parse error itself:\n%s", out)
+		}
+		if strings.Contains(out, "install path is not set") || !strings.Contains(out, "info   other checks skipped") {
+			t.Errorf("doctor ran checks that depend on the broken file:\n%s", out)
 		}
 	})
 

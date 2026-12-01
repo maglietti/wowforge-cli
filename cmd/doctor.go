@@ -33,10 +33,16 @@ Exits with code 1 if any check is an error.`,
 		d := &doctor{p: ui.New(cmd.OutOrStdout(), cmd.ErrOrStderr()), cmd: cmd}
 
 		addons := d.checkConfig()
-		installPath := d.checkInstall()
-		d.checkFlavor(installPath)
-		d.checkAPIKey()
-		d.checkAddons(addons, installPath)
+		if configErr == nil {
+			installPath := d.checkInstall()
+			d.checkFlavor(installPath)
+			d.checkAPIKey()
+			d.checkAddons(addons, installPath)
+		} else {
+			// Every other setting comes from the file that failed to parse,
+			// so checking them would only report misleading problems.
+			d.info("other checks skipped until the config file can be read")
+		}
 
 		switch {
 		case d.errors > 0 || d.warnings > 0:
@@ -153,9 +159,9 @@ func (d *doctor) checkInstall() string {
 }
 
 // checkFlavor is check 3: flavor is known and fits the install path. Only
-// clear mismatches are reported: a _retail_ path with a classic flavor, a
-// classic path with retail, or a _classic_era_ path with a flavor other
-// than classic.
+// clear mismatches are reported: a _retail_ path with another flavor, a
+// _forever_ path with another flavor, a _classic_era_ path with a flavor
+// other than classic, or a classic path with retail.
 func (d *doctor) checkFlavor(installPath string) {
 	d.p.Header("Flavor")
 	flavor := viper.GetString("flavor")
@@ -174,6 +180,8 @@ func (d *doctor) checkFlavor(installPath string) {
 	switch {
 	case strings.Contains(path, "/_retail_/") && flavor != "retail":
 		d.warn("run wowforge-cli set --flavor retail", "the install path is a retail folder (_retail_) but the flavor is %s", flavor)
+	case strings.Contains(path, "/_forever_/") && flavor != "forever":
+		d.warn("run wowforge-cli set --flavor forever", "the install path is a WoW Forever folder (_forever_) but the flavor is %s", flavor)
 	case strings.Contains(path, "/_classic_era_/") && flavor != "classic":
 		d.warn("run wowforge-cli set --flavor classic", "the install path is a Classic Era folder (_classic_era_) but the flavor is %s", flavor)
 	case (strings.Contains(path, "/_classic_") || strings.Contains(path, "/_anniversary_/")) && flavor == "retail":
