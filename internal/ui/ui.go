@@ -16,6 +16,7 @@ const (
 	blue          = "\033[34m"
 	green         = "\033[32m"
 	red           = "\033[31m"
+	yellowText    = "\033[33m"
 	underYellow   = "\033[4;33m"
 	underRed      = "\033[4;31m"
 	headerArrow   = "==>"
@@ -75,6 +76,31 @@ func style(on bool, code, text string) string {
 // terminal.
 func (p *Printer) Header(format string, a ...any) {
 	fmt.Fprintf(p.out, "%s %s\n", style(p.outColor, boldBlue, headerArrow), style(p.outColor, bold, fmt.Sprintf(format, a...)))
+}
+
+// Level is the result of one check in "doctor".
+type Level int
+
+const (
+	LevelOK Level = iota
+	LevelInfo
+	LevelWarn
+	LevelError
+)
+
+var levelLabels = map[Level]struct{ text, color string }{
+	LevelOK:    {"ok", green},
+	LevelInfo:  {"info", blue},
+	LevelWarn:  {"warn", yellowText},
+	LevelError: {"error", red},
+}
+
+// Status prints a check result: a level label padded to 5 columns (green
+// ok, blue info, yellow warn, red error on a terminal), then the message.
+func (p *Printer) Status(level Level, format string, a ...any) {
+	label := levelLabels[level]
+	padded := fmt.Sprintf("%-5s", label.text)
+	fmt.Fprintf(p.out, "%s  %s\n", style(p.outColor, label.color, padded), fmt.Sprintf(format, a...))
 }
 
 // Bold prints a line in bold on a terminal.

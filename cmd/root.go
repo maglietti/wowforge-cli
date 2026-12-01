@@ -197,13 +197,15 @@ func isSlug(arg string) bool {
 }
 
 // printJSON writes v as indented JSON, the shape --json output promises.
+// HTML escaping is off, so names like "<DBM Core>" stay readable.
 func printJSON(w io.Writer, v any) error {
-	data, err := json.MarshalIndent(v, "", "  ")
-	if err != nil {
+	enc := json.NewEncoder(w)
+	enc.SetEscapeHTML(false)
+	enc.SetIndent("", "  ")
+	if err := enc.Encode(v); err != nil {
 		return fmt.Errorf("could not encode JSON: %w", err)
 	}
-	_, err = fmt.Fprintln(w, string(data))
-	return err
+	return nil
 }
 
 // addonJSON is the --json shape for a tracked addon: the saved entry plus

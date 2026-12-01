@@ -11,8 +11,12 @@ import (
 // Tests for the keyless brew-style commands (spec sections 6.1 to 6.5, 6.9
 // to 6.11). Helpers live in upgrade_test.go and uninstall_test.go.
 
+// mkdirs creates root and the named folders inside it.
 func mkdirs(t *testing.T, root string, folders ...string) {
 	t.Helper()
+	if err := os.MkdirAll(root, 0o755); err != nil {
+		t.Fatal(err)
+	}
 	for _, folder := range folders {
 		if err := os.MkdirAll(filepath.Join(root, folder), 0o755); err != nil {
 			t.Fatal(err)

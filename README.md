@@ -143,6 +143,19 @@ wowforge-cli home 61284                        # open the addon's CurseForge pag
 
 `search` filters by your configured flavor unless you pass `--flavor <name>` or `--flavor any`.
 
+### Moving your addons and keeping things tidy
+
+```bash
+wowforge-cli export addons.json   # save the tracked addons (ID, name, pinned) to a file
+wowforge-cli import addons.json   # install them on another machine or game flavor
+wowforge-cli doctor               # check your setup and suggest fixes
+wowforge-cli cleanup              # delete downloads left by an interrupted run
+```
+
+`export` writes to standard output when no file is given. `import` installs every listed addon that is not already tracked, applies the pins, and prints a summary such as `Installed 12, already installed 3, failed 0`.
+
+`doctor` checks the config file, the AddOns folder, the flavor, the API key, and the tracked addons. It reports each check as `ok`, `info`, `warn`, or `error` with a suggested fix, and exits with code 1 if any check is an error.
+
 ### Settings
 
 ```bash
@@ -179,6 +192,10 @@ With a key set, `install` and `upgrade` also store CurseForge's own addon names,
 | `info <id\|slug>` | | Yes |
 | `home <id\|slug>` | | Only for slugs you have not installed |
 | `config` | | No |
+| `doctor` | | No (checks the key when one is set) |
+| `cleanup` | | No |
+| `export [file]` | | No |
+| `import <file>` | | No |
 | `set` | | No |
 
 Run `wowforge-cli <command> --help` for every flag.
